@@ -1,0 +1,141 @@
+---
+- name: Configure Minecraft server
+  hosts: all
+  become: true
+  gather_facts: true
+
+  vars:
+    minecraft_data_dir: /opt/minecraft/data
+    container_name: minecraft
+    motd: "Baron Baker - CS312 Ops3"
+
+  tasks:
+
+    - name: Install Docker
+      ansible.builtin.dnf:
+        name: docker
+        state: present
+
+    - name: Start and enable Docker service
+      ansible.builtin.service:
+        name: docker
+        state: started
+        enabled: true
+
+    - name: Install AWS CLI
+      ansible.builtin.dnf:
+        name: aws-cli
+        state: present
+
+    - name: Add ec2-user to docker group
+      ansible.builtin.user:
+        name: ec2-user
+        groups: docker
+        append: true
+
+    - name: Create Minecraft data directory
+      ansible.builtin.file:
+        path: "{{ minecraft_data_dir }}"
+        state: directory
+        owner: ec2-user
+        group: ec2-user
+        mode: "0755"
+
+    - name: Check for existing world data locally
+      ansible.builtin.find:
+        paths: "{{ minecraft_data_dir }}"
+        patterns: "world"
+        file_type: directory
+      register: world_check
+
+    - name: Check for latest backup in S3
+      ansible.builtin.command: >
+        aws s3 ls s3://{{ s3_bucket }}/backups/ --region {{ aws_region }}
+      register: s3_backup_check
+      changed_when: false
+      failed_when: false
+
+    - name: Get latest backup filename
+      ansible.builtin.shell: >
+        aws s3 ls s3://{{ s3_bucket }}/backups/ --region {{ aws_region }}
+        | sort | tail -1 | awk '{print $4}'
+      register: latest_backup
+      changed_when: false
+      when:
+        - world_check.matched == 0
+        - s3_backup_check.rc == 0
+        - s3_backup_check.stdout != ""
+
+    - name: Download latest world backup from S3
+      ansible.builtin.command: >
+        aws s3 cp s3://{{ s3_bucket }}/backups/{{ latest_backup.stdout }}
+        /tmp/world-restore.tar.gz --region {{ aws_region }}
+      when:
+        - world_check.matched == 0
+        - latest_backup is defined
+        - latest_backup.stdout is defined
+        - latest_backup.stdout != ""
+
+    - name: Extract world backup into data directory
+      ansible.builtin.unarchive:
+        src: /tmp/world-restore.tar.gz
+        dest: /opt/minecraft
+        remote_src: true
+        owner: ec2-user
+        group: ec2-user
+      when:
+        - world_check.matched == 0
+        - latest_backup is defined
+        - latest_backup.stdout is defined
+        - latest_backup.stdout != ""
+
+    - name: Clean up restore archive
+      ansible.builtin.file:
+        path: /tmp/world-restore.tar.gz
+        state: absent
+
+    - name: Authenticate Docker to ECR
+      ansible.builtin.shell: >
+        aws ecr get-login-password --region {{ aws_region }}
+        | docker login --username AWS --password-stdin {{ ecr_registry }}
+      changed_when: false
+
+    - name: Pull pinned Minecraft image from ECR
+      community.docker.docker_image:
+        name: "{{ ecr_registry }}/{{ ecr_repo }}:{{ image_tag }}"
+        source: pull
+        force_source: false
+
+    - name: Run Minecraft container
+      community.docker.docker_container:
+        name: "{{ container_name }}"
+        image: "{{ ecr_registry }}/{{ ecr_repo }}:{{ image_tag }}"
+        state: started
+        restart_policy: unless-stopped
+        published_ports:
+          - "25565:25565"
+        env:
+          EULA: "TRUE"
+          MEMORY: "1G"
+          MOTD: "{{ motd }}"
+          VERSION: "1.21.1"
+        volumes:
+          - "{{ minecraft_data_dir }}:/data"
+
+    - name: Wait for Minecraft server to finish initializing
+      ansible.builtin.shell: >
+        docker logs {{ container_name }} 2>&1 | grep -c "Done"
+      register: mc_ready
+      retries: 12
+      delay: 10
+      until: mc_ready.stdout | int > 0
+      changed_when: false
+
+    - name: Confirm Minecraft is running
+      ansible.builtin.command: docker ps --filter name={{ container_name }} --format "{% raw %}{{.Status}}{% endraw %}"
+      register: container_status
+      changed_when: false
+
+    - name: Print container status
+      ansible.builtin.debug:
+        msg: "Minecraft container status: {{ container_status.stdout }}"

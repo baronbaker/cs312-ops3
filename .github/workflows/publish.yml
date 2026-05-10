@@ -1,0 +1,82 @@
+name: Publish Minecraft Image to ECR
+
+on:
+  push:
+    tags:
+      - "v*"
+
+env:
+  AWS_REGION: us-east-1
+  ECR_REGISTRY: 386459964106.dkr.ecr.us-east-1.amazonaws.com
+  ECR_REPOSITORY: minecraft-server
+  UPSTREAM_IMAGE: itzg/minecraft-server:java21
+
+jobs:
+  publish:
+    name: Smoke-test and publish to ECR
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Configure AWS credentials
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          aws-session-token: ${{ secrets.AWS_SESSION_TOKEN }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: Log in to Amazon ECR
+        id: login-ecr
+        uses: aws-actions/amazon-ecr-login@v2
+
+      - name: Set image tag
+        id: tag
+        run: echo "IMAGE_TAG=mc-1.21.1-${{ github.ref_name }}" >> $GITHUB_OUTPUT
+
+      - name: Pull upstream Minecraft image
+        run: docker pull ${{ env.UPSTREAM_IMAGE }}
+
+      - name: Smoke test — verify server initializes without errors
+        run: |
+          docker run -d \
+            --name mc-smoke \
+            -e EULA=TRUE \
+            -e MEMORY=512M \
+            -e VERSION=1.21.1 \
+            ${{ env.UPSTREAM_IMAGE }}
+
+          echo "Polling for server ready..."
+          for i in $(seq 1 12); do
+            sleep 10
+            if docker logs mc-smoke 2>&1 | grep -q "Done"; then
+              echo "Server initialized successfully."
+              docker logs mc-smoke 2>&1 | tail -5
+              docker stop mc-smoke
+              docker rm mc-smoke
+              exit 0
+            fi
+            echo "Attempt $i/12: not ready yet..."
+          done
+
+          echo "ERROR: Server did not initialize within 120 seconds."
+          docker logs mc-smoke 2>&1
+          docker stop mc-smoke || true
+          docker rm mc-smoke || true
+          exit 1
+
+      - name: Tag image for ECR
+        run: |
+          docker tag ${{ env.UPSTREAM_IMAGE }} \
+            ${{ env.ECR_REGISTRY }}/${{ env.ECR_REPOSITORY }}:${{ steps.tag.outputs.IMAGE_TAG }}
+
+      - name: Push image to ECR
+        run: |
+          docker push \
+            ${{ env.ECR_REGISTRY }}/${{ env.ECR_REPOSITORY }}:${{ steps.tag.outputs.IMAGE_TAG }}
+
+      - name: Print published image URI
+        run: |
+          echo "Published: ${{ env.ECR_REGISTRY }}/${{ env.ECR_REPOSITORY }}:${{ steps.tag.outputs.IMAGE_TAG }}"
