@@ -7,12 +7,7 @@ terraform {
     }
   }
 
-  # STATE: Local backend — intentional for AWS Academy.
-  # Academy credentials rotate every session, making S3 remote state impractical
-  # (session tokens invalidate mid-run). terraform.tfstate lives on the operator's
-  # machine and is excluded from version control via .gitignore.
-  # Tradeoff: no shared state or locking. Acceptable for a single-operator assignment;
-  # a production team would use S3 + DynamoDB locking.
+  
   backend "local" {}
 }
 
