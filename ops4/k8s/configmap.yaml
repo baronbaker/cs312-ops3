@@ -1,0 +1,14 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: minecraft-config
+  namespace: default
+data:
+  EULA: "TRUE"
+  VERSION: "1.21.4"
+  MEMORY: "1500M"
+  TYPE: "PAPER"
+  MOTD: "Baron bakerbar - CS312 Ops4 K3s"
+  ONLINE_MODE: "FALSE"
+  OVERRIDE_SERVER_PROPERTIES: "TRUE"
+  MAX_PLAYERS: "10"

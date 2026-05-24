@@ -1,0 +1,72 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: minecraft
+  namespace: default
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: minecraft
+  strategy:
+    # Recreate instead of RollingUpdate: Minecraft uses ReadWriteOnce PVC,
+    # so two pods cannot mount the volume simultaneously.
+    type: Recreate
+  template:
+    metadata:
+      labels:
+        app: minecraft
+    spec:
+      containers:
+        - name: minecraft
+          # Replace <ACCOUNT_ID> with 386459964106 — pinned tag, never 'latest'
+          image: 386459964106.dkr.ecr.us-east-1.amazonaws.com/minecraft-server:mc-1.21.4-build1
+          ports:
+            - containerPort: 25565
+              protocol: TCP
+          envFrom:
+            - configMapRef:
+                name: minecraft-config
+          resources:
+            # Requests: guaranteed allocation on the node.
+            # Limits: cap to prevent one pod starving k3s system processes.
+            # t3.medium has 4GB total; k3s needs ~500MB; 2GB limit leaves headroom.
+            requests:
+              memory: "1Gi"
+              cpu: "500m"
+            limits:
+              memory: "2Gi"
+              cpu: "1500m"
+          # startupProbe: gives Minecraft up to 5 minutes (30 * 10s) to start.
+          # Without this, a slow JVM world load would trigger liveness restarts.
+          # TCP socket is the strongest available probe for this image — no HTTP endpoint.
+          startupProbe:
+            tcpSocket:
+              port: 25565
+            initialDelaySeconds: 30
+            periodSeconds: 10
+            failureThreshold: 30
+          # livenessProbe: once startup succeeds, check every 30s.
+          # 3 consecutive failures = pod restart.
+          livenessProbe:
+            tcpSocket:
+              port: 25565
+            initialDelaySeconds: 0
+            periodSeconds: 30
+            failureThreshold: 3
+            timeoutSeconds: 5
+          # readinessProbe: gates Service traffic. More frequent than liveness.
+          readinessProbe:
+            tcpSocket:
+              port: 25565
+            initialDelaySeconds: 0
+            periodSeconds: 10
+            failureThreshold: 3
+            timeoutSeconds: 5
+          volumeMounts:
+            - name: world-data
+              mountPath: /data
+      volumes:
+        - name: world-data
+          persistentVolumeClaim:
+            claimName: minecraft-world-pvc

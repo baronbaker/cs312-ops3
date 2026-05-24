@@ -1,0 +1,42 @@
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: minecraft-backup
+  namespace: default
+spec:
+  # Run hourly. Adjust to taste (e.g. "*/30 * * * *" for every 30 minutes).
+  schedule: "0 * * * *"
+  concurrencyPolicy: Forbid
+  jobTemplate:
+    spec:
+      template:
+        spec:
+          restartPolicy: OnFailure
+          containers:
+            - name: backup
+              image: amazon/aws-cli:latest
+              env:
+                - name: S3_BUCKET
+                  value: "baron-mc-backups"
+                - name: AWS_REGION
+                  value: "us-east-1"
+              command:
+                - /bin/sh
+                - -c
+                - |
+                  TIMESTAMP=$(date +%Y%m%d-%H%M%S)
+                  echo "Starting backup at $TIMESTAMP"
+                  tar -czf /tmp/world-$TIMESTAMP.tar.gz -C /data world
+                  aws s3 cp /tmp/world-$TIMESTAMP.tar.gz \
+                    s3://$S3_BUCKET/backups/world-$TIMESTAMP.tar.gz \
+                    --region $AWS_REGION
+                  echo "Backup uploaded: s3://$S3_BUCKET/backups/world-$TIMESTAMP.tar.gz"
+                  rm -f /tmp/world-$TIMESTAMP.tar.gz
+              volumeMounts:
+                - name: world-data
+                  mountPath: /data
+                  readOnly: true
+          volumes:
+            - name: world-data
+              persistentVolumeClaim:
+                claimName: minecraft-world-pvc

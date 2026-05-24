@@ -1,0 +1,17 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: minecraft
+  namespace: default
+spec:
+  # LoadBalancer: on single-node k3s, ServiceLB (klipper-lb) binds port 25565
+  # directly on the host's network interface. Players connect to the EC2 public IP
+  # on 25565 and traffic routes straight to the pod.
+  # NodePort and hostPort were not used: LoadBalancer is the cleaner k3s path.
+  type: LoadBalancer
+  selector:
+    app: minecraft
+  ports:
+    - protocol: TCP
+      port: 25565
+      targetPort: 25565
