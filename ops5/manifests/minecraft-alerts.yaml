@@ -1,0 +1,45 @@
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: minecraft-alerts
+  namespace: monitoring
+  labels:
+    release: kube-prom
+spec:
+  groups:
+    - name: minecraft.rules
+      interval: 30s
+      rules:
+        - alert: MinecraftDown
+          expr: |
+            kube_deployment_status_replicas_available{deployment="minecraft", namespace="default"} < 1
+          for: 1m
+          labels:
+            severity: critical
+          annotations:
+            summary: "Minecraft server is down"
+            description: "No available replicas for 1+ minutes. Players cannot connect. Runbook: RB-01"
+
+        - alert: MinecraftCrashLooping
+          expr: |
+            increase(kube_pod_container_status_restarts_total{
+              container="minecraft", namespace="default"
+            }[15m]) > 2
+          for: 5m
+          labels:
+            severity: warning
+          annotations:
+            summary: "Minecraft pod restarting repeatedly"
+            description: "More than 2 restarts in 15 minutes. Likely OOM or config error. Runbook: RB-02"
+
+        - alert: NodeDiskPressure
+          expr: |
+            (
+              node_filesystem_size_bytes{mountpoint="/"} - node_filesystem_free_bytes{mountpoint="/"}
+            ) / node_filesystem_size_bytes{mountpoint="/"} > 0.80
+          for: 5m
+          labels:
+            severity: warning
+          annotations:
+            summary: "Node disk usage above 80%"
+            description: "Root filesystem is over 80% full. World data, logs, or container images may fill disk. Runbook: RB-03"
